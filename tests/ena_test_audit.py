@@ -48,7 +48,7 @@ def run(tmp_path, capsys, monkeypatch):
 def test_healthy_state_has_no_failures_and_states_that_orders_are_paper_only(tmp_path, capsys, monkeypatch):
     make_env(tmp_path)
     rc, out = run(tmp_path, capsys, monkeypatch)
-    assert "주문을 내는 코드가 없습니다" in out and "PaperTrendBroker" in out and "최신 봉까지 처리됨" in out and "전면 정지 아님" in out
+    assert "연결돼 있지 않습니다" in out and "PaperTrendBroker" in out and "최신 봉까지 처리됨" in out and "전면 정지 아님" in out
     assert "BTC 필터 그림자 계좌: 이번 봉에 기록됨" in out
     assert "처리하지 못한 4시간 봉" not in out
 
@@ -85,3 +85,11 @@ def test_live_order_words_in_trend_engine_are_flagged(tmp_path, capsys, monkeypa
     (tmp_path / "ena_bot/trend_engine.py").write_text("client.create_market_order()", encoding="utf-8")
     rc, out = run(tmp_path, capsys, monkeypatch)
     assert "실주문과 관련된 요소가 보입니다" in out
+
+
+def test_wired_exchange_broker_is_reported_instead_of_claiming_paper_only(tmp_path, capsys, monkeypatch):
+    make_env(tmp_path)
+    (tmp_path / "ena_bot/main.py").write_text("def cmd_trend_run(cfg, args):\n    broker = make_trend_broker(cfg, args)\n", encoding="utf-8")
+    (tmp_path / "ena_bot/trend_live.py").write_text("class TrendLiveBroker:\n    pass\n", encoding="utf-8")
+    rc, out = run(tmp_path, capsys, monkeypatch)
+    assert "거래소 주문 브로커(trend_live.py)가 연결돼 있습니다" in out and "거래소로 주문을 내지 않습니다(가상 계좌)" in out

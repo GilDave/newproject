@@ -81,24 +81,25 @@ def check_orders(R: Report, cfg, root: Path):
     def read(rel):
         p = root / rel
         return p.read_text(encoding="utf-8", errors="ignore") if p.exists() else ""
-    main, tr = read("ena_bot/main.py"), read("ena_bot/trend_engine.py")
+    main, tr, live = read("ena_bot/main.py"), read("ena_bot/trend_engine.py"), read("ena_bot/trend_live.py")
     i = main.find("def cmd_trend_run")
     body = main[i:main.find("\ndef ", i + 10)] if i >= 0 else ""
-    order_words = ("create_market_order", "create_order", "place_order", "LiveBroker", "/v5/order")
-    in_engine = [w for w in order_words if w in tr]
-    in_cmd = [w for w in order_words if w in body]
-    brokers = sorted({w for w in ("PaperTrendBroker", "LiveBroker", "TrendLiveBroker") if w in body})
+    wired = "make_trend_broker" in body and bool(live)
     if not body or not tr:
         R.add(area, WARN, "추세 봇 코드(main.py·trend_engine.py)를 읽지 못해 주문 능력을 판단할 수 없습니다", f"위치 확인: {root.resolve()}")
-    elif not in_engine and not in_cmd and brokers == ["PaperTrendBroker"]:
-        R.add(area, INFO, "추세 봇(trend-run)에는 거래소에 주문을 내는 코드가 없습니다. 가상 계좌(PaperTrendBroker)만 씁니다.",
-              f"trend-run 이 만드는 브로커: {', '.join(brokers)} · trend_engine.py 에 주문 함수 호출 없음 · config mode={cfg.mode}, live_enabled={cfg.live_enabled}")
+    elif wired:
+        R.add(area, INFO, "추세 봇에는 거래소 주문 브로커(trend_live.py)가 연결돼 있습니다. config의 mode 가 paper 이면 가상 계좌만 쓰고, testnet/live 일 때만 거래소로 주문합니다.",
+              f"지금 config mode={cfg.mode}, live_enabled={cfg.live_enabled} · 이 설정에서는 " + ("거래소로 주문을 내지 않습니다(가상 계좌)." if cfg.mode == "paper" else "거래소로 주문을 냅니다. 테스트넷인지 메인넷인지 반드시 확인하세요."))
+        if cfg.mode == "live":
+            R.add(area, WARN, "mode=live(메인넷 실거래)입니다. 의도한 것이 아니라면 즉시 확인하세요.", "")
+    elif "create_market_order" in tr or "LiveBroker" in body:
+        R.add(area, WARN, "추세 봇 코드에 실주문과 관련된 요소가 보입니다. 가상 계좌 전용이라고 단정할 수 없습니다.", "")
     else:
-        R.add(area, WARN, "추세 봇 코드에 실주문과 관련된 요소가 보입니다. 가상 계좌 전용이라고 단정할 수 없습니다.",
-              f"trend-run 브로커: {brokers or '확인 불가'} · 주문 관련 단어: engine={in_engine}, cmd={in_cmd}")
-    R.add(area, INFO, "화면의 '봇 매매'·'기준 계좌 숏 평단'은 가상 계좌의 기록입니다. 대시보드 헤더의 PAPER 표시가 이 뜻입니다.", "")
-    keys = [k for k in ("BYBIT_API_KEY", "BYBIT_API_SECRET") if os.environ.get(k) or _env_has(root / ".env", k)]
-    R.add(area, INFO, f"거래소 API 키: {'설정됨(존재 여부만 확인, 값은 보지 않음)' if len(keys) == 2 else '없음'} — 가상 계좌 전용 봇은 이 키를 쓰지 않습니다.", "")
+        R.add(area, INFO, "추세 봇(trend-run)에는 거래소에 주문을 내는 코드가 연결돼 있지 않습니다. 가상 계좌(PaperTrendBroker)만 씁니다.", f"config mode={cfg.mode}")
+    R.add(area, INFO, "mode=paper 일 때 화면의 '봇 매매'·'기준 계좌 숏 평단'은 가상 계좌의 기록입니다. 대시보드 헤더의 PAPER 표시가 이 뜻입니다.", "")
+    keys = [k for k in ("BYBIT_API_KEY", "BYBIT_API_SECRET", "BYBIT_TESTNET_API_KEY", "BYBIT_TESTNET_API_SECRET", "BINANCE_API_KEY", "BINANCE_API_SECRET", "BINANCE_TESTNET_API_KEY", "BINANCE_TESTNET_API_SECRET")
+            if os.environ.get(k) or _env_has(root / ".env", k)]
+    R.add(area, INFO, f"거래소 API 키 항목: {', '.join(keys) if keys else '없음'} (존재 여부만 확인, 값은 보지 않음)", "")
 
 
 def _env_has(path: Path, key: str) -> bool:
