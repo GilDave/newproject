@@ -34,7 +34,8 @@ def make_env(tmp_path, *, lag_bars=0, halted=False, stop=False, orders_src=True,
     if stop:
         (data / "STOP").write_text("x")
     (tmp_path / "ena_bot").mkdir(exist_ok=True)
-    (tmp_path / "ena_bot/main.py").write_text('print("trend-run은 페이퍼 모드 전용입니다")' if orders_src else "pass", encoding="utf-8")
+    (tmp_path / "ena_bot/main.py").write_text("def cmd_trend_run(cfg, args):\n    eng = TrendEngine(cfg, client, PaperTrendBroker(cfg), store)\n\ndef cmd_x():\n    LiveBroker()\n" if orders_src else "pass", encoding="utf-8")
+    (tmp_path / "ena_bot/trend_engine.py").write_text("class TrendEngine:\n    pass\n", encoding="utf-8")
     return tmp_path
 
 
@@ -47,7 +48,7 @@ def run(tmp_path, capsys, monkeypatch):
 def test_healthy_state_has_no_failures_and_states_that_orders_are_paper_only(tmp_path, capsys, monkeypatch):
     make_env(tmp_path)
     rc, out = run(tmp_path, capsys, monkeypatch)
-    assert "가상 계좌(paper)만 지원" in out and "최신 봉까지 처리됨" in out and "전면 정지 아님" in out
+    assert "주문을 내는 코드가 없습니다" in out and "PaperTrendBroker" in out and "최신 봉까지 처리됨" in out and "전면 정지 아님" in out
     assert "BTC 필터 그림자 계좌: 이번 봉에 기록됨" in out
     assert "처리하지 못한 4시간 봉" not in out
 
@@ -68,3 +69,19 @@ def test_missing_db_and_unrecognized_code_are_flagged(tmp_path, capsys, monkeypa
 def test_helpers():
     assert au.ago(None, 0) == "기록 없음" and au.ago(0, 0) == "기록 없음" and au.ago(1000, 1000 + 90_000) == "90초 전" and au.ago(1, 1 + 3 * 86_400_000) == "3일 전"
     assert au.J("not json") == {} and au.kst(None) == "—"
+
+
+def test_new_risk_key_wins_and_old_halt_does_not_alarm(tmp_path, capsys, monkeypatch):
+    make_env(tmp_path, halted=True)                               # 옛 공용 키만 정지
+    con = sqlite3.connect(tmp_path / "data/bot.db")
+    con.execute("INSERT INTO kv VALUES ('trend_risk_state', ?)", (json.dumps({"halted": False, "peak_equity": 1100}),))
+    con.commit(); con.close()
+    rc, out = run(tmp_path, capsys, monkeypatch)
+    assert "전면 정지 아님" in out and "trend_risk_state(추세 봇 전용)" in out and "영향이 없습니다" in out and "전면 정지(halted) 상태" not in out
+
+
+def test_live_order_words_in_trend_engine_are_flagged(tmp_path, capsys, monkeypatch):
+    make_env(tmp_path)
+    (tmp_path / "ena_bot/trend_engine.py").write_text("client.create_market_order()", encoding="utf-8")
+    rc, out = run(tmp_path, capsys, monkeypatch)
+    assert "실주문과 관련된 요소가 보입니다" in out

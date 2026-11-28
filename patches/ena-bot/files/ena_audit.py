@@ -77,14 +77,28 @@ def J(s):
 
 
 def check_orders(R: Report, cfg, root: Path):
-    src = (root / "ena_bot/main.py").read_text(encoding="utf-8", errors="ignore") if (root / "ena_bot/main.py").exists() else ""
-    paper_only = "trend-run은 페이퍼 모드 전용" in src
-    R.add("1. 주문 능력 (가장 중요)", INFO if paper_only else WARN,
-          "추세 봇(trend-run)은 가상 계좌(paper)만 지원합니다. 거래소로 실제 주문을 내는 코드가 없습니다." if paper_only else "main.py 에서 'trend-run 페이퍼 전용' 문구를 찾지 못했습니다(코드가 바뀌었는지 확인 필요).",
-          f"config mode={cfg.mode}, live_enabled={cfg.live_enabled} · main.py 의 trend-run 은 mode≠paper 면 종료(코드: '실거래 주문은 아직 구현하지 않았습니다')")
-    R.add("1. 주문 능력 (가장 중요)", INFO, "화면의 '봇 매매'·'기준 계좌 숏 평단'은 가상 계좌의 기록입니다. 대시보드 헤더의 PAPER 표시가 이 뜻입니다.", "")
+    area = "1. 주문 능력 (가장 중요)"
+    def read(rel):
+        p = root / rel
+        return p.read_text(encoding="utf-8", errors="ignore") if p.exists() else ""
+    main, tr = read("ena_bot/main.py"), read("ena_bot/trend_engine.py")
+    i = main.find("def cmd_trend_run")
+    body = main[i:main.find("\ndef ", i + 10)] if i >= 0 else ""
+    order_words = ("create_market_order", "create_order", "place_order", "LiveBroker", "/v5/order")
+    in_engine = [w for w in order_words if w in tr]
+    in_cmd = [w for w in order_words if w in body]
+    brokers = sorted({w for w in ("PaperTrendBroker", "LiveBroker", "TrendLiveBroker") if w in body})
+    if not body or not tr:
+        R.add(area, WARN, "추세 봇 코드(main.py·trend_engine.py)를 읽지 못해 주문 능력을 판단할 수 없습니다", f"위치 확인: {root.resolve()}")
+    elif not in_engine and not in_cmd and brokers == ["PaperTrendBroker"]:
+        R.add(area, INFO, "추세 봇(trend-run)에는 거래소에 주문을 내는 코드가 없습니다. 가상 계좌(PaperTrendBroker)만 씁니다.",
+              f"trend-run 이 만드는 브로커: {', '.join(brokers)} · trend_engine.py 에 주문 함수 호출 없음 · config mode={cfg.mode}, live_enabled={cfg.live_enabled}")
+    else:
+        R.add(area, WARN, "추세 봇 코드에 실주문과 관련된 요소가 보입니다. 가상 계좌 전용이라고 단정할 수 없습니다.",
+              f"trend-run 브로커: {brokers or '확인 불가'} · 주문 관련 단어: engine={in_engine}, cmd={in_cmd}")
+    R.add(area, INFO, "화면의 '봇 매매'·'기준 계좌 숏 평단'은 가상 계좌의 기록입니다. 대시보드 헤더의 PAPER 표시가 이 뜻입니다.", "")
     keys = [k for k in ("BYBIT_API_KEY", "BYBIT_API_SECRET") if os.environ.get(k) or _env_has(root / ".env", k)]
-    R.add("1. 주문 능력 (가장 중요)", INFO, f"거래소 API 키: {'설정됨(존재 여부만 확인, 값은 보지 않음)' if len(keys) == 2 else '없음'} — 추세 봇은 어차피 이 키를 쓰지 않습니다.", "")
+    R.add(area, INFO, f"거래소 API 키: {'설정됨(존재 여부만 확인, 값은 보지 않음)' if len(keys) == 2 else '없음'} — 가상 계좌 전용 봇은 이 키를 쓰지 않습니다.", "")
 
 
 def _env_has(path: Path, key: str) -> bool:
@@ -97,7 +111,7 @@ def _env_has(path: Path, key: str) -> bool:
 def check_processes(R: Report):
     ps = sh(["ps", "-axo", "pid,etime,command"])
     def find(pat):
-        return [l.strip() for l in ps.splitlines() if pat in l and "ena_audit" not in l and "grep" not in l]
+        return [l.strip() for l in ps.splitlines() if pat in l and "ena_audit" not in l and "grep" not in l and "caffeinate" not in l]
     trend, dash, oll = find("ena_bot") , find("ollama serve"), None
     t = [l for l in find("trend-run")]
     d = [l for l in find("dashboard") if "ena_bot" in l]
@@ -175,15 +189,30 @@ def check_parts(R: Report, ev, kv, now_ms, cfg, c):
 
 def check_risk(R: Report, ev, kv, now_ms, cfg, data: Path, c):
     area = "5. 위험 정지·킬스위치 (여기에 걸리면 목표 노출이 0 이 됩니다)"
-    rs = J(kv.get("risk_state", "{}"))
-    R.add(area, FAIL if rs.get("halted") else OK, "전면 정지(halted) 상태입니다 → 새 포지션을 내지 않습니다: " + str(rs.get("halt_reason")) if rs.get("halted") else "전면 정지 아님", f"peak={rs.get('peak_equity')} · max_drawdown 한도 {cfg.risk.max_drawdown_pct}%")
+    own = J(kv.get("trend_risk_state", "{}"))
+    legacy = J(kv.get("risk_state", "{}"))
+    if kv.get("trend_risk_state"):
+        rs, src = own, "trend_risk_state(추세 봇 전용)"
+        if legacy.get("halted"):
+            R.add(area, INFO, f"옛 키 risk_state 는 정지 상태입니다({legacy.get('halt_reason')}). 3분봉 엔진의 기록이며 추세 봇은 이 키를 쓰지 않아 영향이 없습니다.", "")
+    else:
+        rs, src = legacy, "risk_state(옛 공용 키 — 3분봉 엔진과 같이 씀)"
+        if legacy.get("halted"):
+            R.add(area, WARN, "추세 봇 전용 위험 키(trend_risk_state)가 없어 옛 공용 키를 봅니다. wire_trend_risk_key.py 를 적용하면 3분봉 엔진의 정지가 추세 봇에 번지지 않습니다.", "")
+    last_why = (c or {}).get("why") or []
+    ran_halted = any(str(w).startswith("halted") for w in last_why)
+    if rs.get("halted"):
+        R.add(area, FAIL, f"전면 정지(halted) 상태입니다 → 새 포지션을 내지 않습니다: {rs.get('halt_reason')}", f"출처 {src} · 해제는 `python -m ena_bot resume` 로만 가능")
+    else:
+        R.add(area, OK, "전면 정지 아님" + (f" (낙폭 정지 한도 {cfg.risk.max_drawdown_pct}%)"), f"출처 {src} · peak={rs.get('peak_equity')}")
+    if rs.get("halted") != ran_halted and c:
+        R.add(area, WARN, "정지 상태와 마지막 사이클 기록이 일치하지 않습니다(기록은 '정지' 사유 " + ("있음" if ran_halted else "없음") + ")", "다른 프로세스가 같은 키에 쓰고 있을 수 있습니다")
     stop = data / "STOP"
     R.add(area, FAIL if stop.exists() else OK, "킬 스위치 파일(data/STOP)이 있습니다 → 목표 노출 0" if stop.exists() else "킬 스위치 파일 없음", "")
     if kv.get("resume_request"):
         R.add(area, WARN, "정지 해제 요청이 대기 중입니다(봇이 다음 사이클에 적용)", kv.get("resume_request", ""))
     if c:
-        why = c.get("why") or []
-        R.add(area, OK if not why else WARN, "마지막 사이클에서 노출을 줄이는 사유 없음" if not why else "마지막 사이클의 감축 사유: " + ", ".join(map(str, why)), f"raw_target={c.get('raw_target')} · mult={c.get('mult')} · target_exposure={c.get('target_exposure')}")
+        R.add(area, OK if not last_why else WARN, "마지막 사이클에서 노출을 줄이는 사유 없음" if not last_why else "마지막 사이클의 감축 사유: " + ", ".join(map(str, last_why)), f"raw_target={c.get('raw_target')} · mult={c.get('mult')} · target_exposure={c.get('target_exposure')}")
 
 
 def check_position(R: Report, ev, now_ms, cfg, c):
@@ -217,9 +246,12 @@ def check_misc(R: Report, root: Path, data: Path, now_ms: int):
     log = data / "trend-run.log"
     if log.exists():
         age = now_ms // 1000 - int(log.stat().st_mtime)
-        tail = log.read_text(encoding="utf-8", errors="ignore").splitlines()[-400:]
-        bad = [l for l in tail if "Traceback" in l or "ERROR" in l or "failed" in l.lower()]
-        R.add(area, OK if not bad else WARN, f"trend-run.log: 마지막 기록 {age // 60}분 전 · 최근 400줄의 오류성 줄 {len(bad)}개", (bad[-1][:150] if bad else ""))
+        tail = log.read_text(encoding="utf-8", errors="ignore").splitlines()[-2000:]
+        cutoff = time.strftime("%Y-%m-%d %H:%M:%S", time.gmtime(now_ms / 1000 - 86400 + 9 * 3600))      # 로그 시각은 한국 시간(로컬)
+        recent = [l for l in tail if l[:19] >= cutoff and l[:4].isdigit()]
+        bad = [l for l in recent if "Traceback" in l or " ERROR " in l or "WARNING" in l or "failed" in l.lower()]
+        old_bad = [l for l in tail if l[:4].isdigit() and l[:19] < cutoff and (" ERROR " in l or "WARNING" in l)]
+        R.add(area, OK if not bad else WARN, f"trend-run.log: 마지막 기록 {age // 60}분 전 · 최근 24시간 경고·오류 줄 {len(bad)}개 (그 이전 {len(old_bad)}개는 과거 기록)", (bad[-1][:150] if bad else ""))
     else:
         R.add(area, INFO, "data/trend-run.log 없음(launchd 가 아니라 터미널에서 실행했을 수 있음)", "")
     for name, label, ttl in (("econ_calendar.json", "경제지표 일정 수집", 7200), ("us_market.json", "미국 주식 시세 수집", 900), ("econ_reactions.jsonl", "지표 발표 반응 기록", None)):
@@ -232,8 +264,7 @@ def check_misc(R: Report, root: Path, data: Path, now_ms: int):
             R.add(area, INFO, f"{label}: {sum(1 for _ in p.open())}건, 마지막 갱신 {age // 3600}시간 전", name)
         else:
             R.add(area, OK if age < ttl else WARN, f"{label}: 마지막 갱신 {age // 60}분 전", f"대시보드가 켜져 있을 때만 갱신됩니다 · {name}")
-    f = data / "usde_forward.csv"
-    for cand in sorted(data.glob("usde_forward*")):
+    for cand in sorted((data / "forward").glob("usde_*")) if (data / "forward").exists() else []:
         age = now_ms // 1000 - int(cand.stat().st_mtime)
         R.add(area, OK if age < 2 * 86400 else WARN, f"USDe 전진검증 기록({cand.name}): 마지막 갱신 {age // 3600}시간 전", "매일 09:23 launchd 로 쌓입니다")
         break
