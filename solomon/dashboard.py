@@ -29,7 +29,7 @@ from pathlib import Path
 from typing import Callable, Optional
 from urllib.parse import parse_qs, urlparse
 
-from . import (__version__, joblock, analysis as analysis_mod, alerts as alerts_mod, attachments as attach_mod, autofix as autofix_mod, botlab as botlab_mod, exchange_keys as keys_mod, trading_mode as mode_mod, quota as quota_mod, folders, gitops, githost, gitwatch, manage, policy as policy_mod,
+from . import (__version__, joblock, analysis as analysis_mod, alerts as alerts_mod, attachments as attach_mod, autofix as autofix_mod, botlab as botlab_mod, exchange_keys as keys_mod, trading_mode as mode_mod, quota as quota_mod, folders, gitops, githost, gitsync, gitwatch, manage, policy as policy_mod,
                portfolio, projects as projects_mod, report as report_mod, shadow as shadow_mod, video as video_mod, vision as vision_mod)
 from .providers import PROVIDER_CLASSES, build_providers
 from .settings import ALL_ROLES, ROLES, Settings
@@ -265,7 +265,7 @@ class DashboardApp:
             else:
                 info = gitwatch.inspect(path)
                 self._gitwatch_cache[path] = (now, info)
-            rows.append({**info, "name": Path(path).name, "alias": self._projects[path].get("alias", ""), "busy": self._busy_here(path)})
+            rows.append({**info, "name": Path(path).name, "alias": self._projects[path].get("alias", ""), "busy": self._busy_here(path), "external": gitsync.external_brief(info)})
         rows.sort(key=lambda r: (-max([gitwatch.LEVEL_RANK[w["level"]] for w in r["warnings"]] or [-1]), r["name"].lower()))
         return {"projects": rows, "summary": gitwatch.summarize(rows), "checked": int(now)}
 
@@ -289,6 +289,46 @@ class DashboardApp:
         self._gitwatch_cache.pop(path, None)
         self._fresh()
         return res
+
+    # ------------------------------------------------------- sync with the remote, branches, restore points
+    def _sync(self, fn, *a):
+        try:
+            return fn(*a)
+        except gitsync.SyncError as exc:
+            raise ApiError(exc.status, exc.message) from exc
+
+    def _sync_write(self, path: str, fn, *a):
+        path = self._known(path)
+        if self._busy_here(path):
+            raise ApiError(409, "이 프로젝트에서 작업이 진행 중입니다. 끝난 뒤에 하세요.")
+        res = self._sync(fn, path, *a)
+        self._gitwatch_cache.pop(path, None)
+        self._git_cache.pop(path, None)
+        return res
+
+    def git_sync(self, project: str) -> dict:
+        return self._sync(gitsync.overview, self._known(project))
+
+    def git_update(self, path: str, mode: str, confirm) -> dict:
+        return self._sync_write(path, gitsync.update, mode, confirm)
+
+    def git_branch_create(self, path: str, name: str, from_ref: str, switch) -> dict:
+        return self._sync_write(path, gitsync.branch_create, name, from_ref, switch is True)
+
+    def git_branch_switch(self, path: str, name: str, confirm) -> dict:
+        return self._sync_write(path, gitsync.branch_switch, name, confirm)
+
+    def git_restore_create(self, path: str, label: str) -> dict:
+        return self._sync_write(path, gitsync.restore_create, label)
+
+    def git_restore_to(self, path: str, point: str, mode: str, target: str, confirm) -> dict:
+        return self._sync_write(path, gitsync.restore_to, point, mode, target, confirm)
+
+    def git_seen(self, path: str) -> dict:
+        path = self._known(path)
+        rec = self._sync(gitsync.mark_seen, path)
+        self._gitwatch_cache.pop(path, None)
+        return {"ok": True, "message": "지금 상태를 '확인함'으로 기록했습니다.", "seen": rec}
 
     # ------------------------------------------------------- GitHub hookup (login, new private repo, push)
     def _gh(self, fn, *a):
@@ -1584,6 +1624,13 @@ def make_handler(app: DashboardApp, token: str, allowed_hosts: set[str]):
                     return self._json(200, app.github_push_preview((query.get("project") or [""])[0]))
                 except ApiError as exc:
                     return self._json(exc.status, exc.payload())
+            if url.path == "/api/git/sync":
+                if not self._token_ok(query):
+                    return self._json(401, {"error": "토큰이 없습니다."})
+                try:
+                    return self._json(200, app.git_sync((query.get("project") or [""])[0]))
+                except ApiError as exc:
+                    return self._json(exc.status, exc.payload())
             if url.path == "/api/git":
                 if not self._token_ok(query):
                     return self._json(401, {"error": "토큰이 없습니다."})
@@ -1698,6 +1745,18 @@ def make_handler(app: DashboardApp, token: str, allowed_hosts: set[str]):
                     return self._json(200, app.github_create_repo(str(body.get("path", "")), str(body.get("name", "")), str(body.get("description", ""))))
                 if path == "/api/git/push":
                     return self._json(200, app.github_push(str(body.get("path", "")), body.get("confirm")))
+                if path == "/api/git/update":
+                    return self._json(200, app.git_update(str(body.get("path", "")), str(body.get("mode", "")), body.get("confirm")))
+                if path == "/api/git/branch-create":
+                    return self._json(200, app.git_branch_create(str(body.get("path", "")), str(body.get("name", "")), str(body.get("from", "")), body.get("switch")))
+                if path == "/api/git/branch-switch":
+                    return self._json(200, app.git_branch_switch(str(body.get("path", "")), str(body.get("name", "")), body.get("confirm")))
+                if path == "/api/git/restore-create":
+                    return self._json(200, app.git_restore_create(str(body.get("path", "")), str(body.get("label", ""))))
+                if path == "/api/git/restore-to":
+                    return self._json(200, app.git_restore_to(str(body.get("path", "")), str(body.get("point", "")), str(body.get("mode", "branch")), str(body.get("target", "commit")), body.get("confirm")))
+                if path == "/api/git/seen":
+                    return self._json(200, app.git_seen(str(body.get("path", ""))))
                 if path == "/api/git/fetch":
                     return self._json(200, app.git_fetch(str(body.get("path", "")), str(body.get("remote", ""))))
                 if path == "/api/git/remote":

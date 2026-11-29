@@ -1,3 +1,3 @@
 """Solomon: GPT x Claude cross-verified development pipeline."""
 
-__version__ = "1.19.2"
+__version__ = "1.20.0"

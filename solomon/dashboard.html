@@ -62,6 +62,7 @@ pre.diff .a{color:#7ee2b0}pre.diff .d{color:#ff9aa5}pre.diff .h{color:#8fb4ff}
 .gh-box{border:1px solid var(--line);border-radius:12px;padding:10px 13px;background:#0b141f;display:flex;flex-direction:column;gap:7px;font-size:12px}
 .gh-box h3{margin:0;font-size:13px}.gh-box form{display:flex;gap:6px;flex-wrap:wrap;align-items:center}.gh-box input{min-width:0;flex:1}
 .gh-box ol{margin:2px 0 0 18px;padding:0;color:var(--dim)}.gh-box a{color:#8db4ff}
+.gcard .gsync{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:9px 11px;background:#101c2c;display:flex;flex-direction:column;gap:9px}.gsync h4{margin:0;font-size:13px}.gsync ul{margin:3px 0 0 16px;padding:0}.gsync li{margin:2px 0}.gsync .gs-row{display:flex;gap:6px;align-items:center;flex-wrap:wrap}.gsync .gs-sec{display:flex;flex-direction:column;gap:5px;border-top:1px solid var(--line);padding-top:8px}.gsync .gs-sec:first-of-type{border-top:0;padding-top:0}.gsync .src{color:var(--dim);font-size:11px}.gsync input[type=text]{min-width:0;flex:1}
 .gcard .gpush{font-size:12px;border:1px solid var(--line);border-radius:8px;padding:7px 9px;background:#101c2c}.gcard .gpush ul{margin:4px 0 0 16px;padding:0}
 .gitgrid{display:grid;grid-template-columns:repeat(auto-fill,minmax(380px,1fr));gap:12px;margin-top:10px}
 .gcard{display:flex;flex-direction:column;gap:7px;border:1px solid var(--line);border-radius:12px;padding:11px 13px;background:#0b141f}
@@ -2556,6 +2557,7 @@ async function runTool(tool, label){
 // ------------------------------------------------------------------ 프로젝트 탭 · 상단 현재 작업 표시줄
 // ------------------------------------------------------------------ 프로젝트 탭 · Git 저장소 현황 (읽기 전용 + 원격 주소 설정·원격 확인)
 let gitData = null, gitForm = null, gitBusy = new Set(), ghInfo = null, gitCreate = null, gitPush = null;
+let gitSync = null;
 async function loadGit(){
   try { [gitData, ghInfo] = await Promise.all([api("/api/git"), api("/api/github/status")]); renderGit(); if (typeof renderProjects === "function") renderProjects(); } catch (e) { if (!e.offline) { gitData = null; $("gitGrid").textContent = ""; $("gitGrid").appendChild(el("div", "hint", e.message)); } }
 }
@@ -2594,6 +2596,7 @@ function gitCard(i){
     if (i.upstream) chips.appendChild(gitChip(i.ahead || i.behind ? "올릴 " + i.ahead + " · 받을 " + i.behind : "원격과 같음", i.ahead || i.behind ? "warn" : "ok"));
     if (i.stash) chips.appendChild(gitChip("stash " + i.stash));
     if (i.worktrees) chips.appendChild(gitChip("작업트리 " + i.worktrees));
+    if (i.external && i.external.changed) chips.appendChild(gitChip("밖에서 바뀜" + (i.external.commits ? " · 새 커밋" : "") + (i.external.branch ? " · 브랜치" : "") + (i.external.files ? " · 파일" : ""), "warn"));
     if (i.commits_7d != null) chips.appendChild(gitChip("7일 커밋 " + i.commits_7d));
   }
   c.appendChild(chips);
@@ -2615,6 +2618,7 @@ function gitCard(i){
     f.title = "원격 정보만 새로 받습니다(내 파일·브랜치는 그대로)";
     f.onclick = async () => { gitBusy.add(i.path); renderGit(); try { const r = await api("/api/git/fetch", {path: i.path}); toast(r.message); } catch (e) { toast(e.message, true); } gitBusy.delete(i.path); loadGit(); };
     row.appendChild(f);
+    const sy = el("button", i.external && i.external.changed ? "primary" : "", "동기화·브랜치·복원…"); sy.title = "원격과 맞추기, 밖에서 바뀐 것 확인, 브랜치 나누기, 복원 지점으로 되돌리기"; sy.onclick = () => gsOpen(i); row.appendChild(sy);
     const s = el("button", "", "원격 주소 설정…"); s.onclick = () => { gitForm = gitForm === i.path ? null : i.path; renderGit(); }; row.appendChild(s);
   }
   if (i.state === "ready" && !(i.remotes && i.remotes.length)){ const m = el("button", "primary", "GitHub에 새 저장소 만들기…"); m.onclick = () => { gitCreate = gitCreate === i.path ? null : i.path; renderGit(); }; row.appendChild(m); }
@@ -2626,6 +2630,7 @@ function gitCard(i){
     c.appendChild(el("div", "hint", ghInfo && ghInfo.login ? "GitHub 계정 " + ghInfo.login + " 아래에 비공개(Private) 저장소를 만들고 origin 으로 연결합니다. 코드는 아직 올라가지 않습니다." : "먼저 위 ② 에서 GitHub에 로그인하세요."));
   }
   if (gitPush && gitPush.path === i.path) c.appendChild(gitPushBox(i));
+  if (gitSync && gitSync.path === i.path) c.appendChild(gitSyncBox(i));
   if (gitForm === i.path){
     const form = el("form"), name = el("input"), url = el("input"), ok = el("button", "good", "저장"), no = el("button", "", "취소");
     name.type = "text"; name.value = (i.remotes && i.remotes[0] && i.remotes[0].name) || "origin"; name.style.width = "90px"; name.setAttribute("aria-label", "원격 이름");
@@ -2689,6 +2694,102 @@ function gitPushBox(i){
   go.onclick = async () => { go.disabled = true; go.textContent = "올리는 중…"; try { const r = await api("/api/git/push", {path: i.path, confirm: true}); toast(r.message); gitPush = null; loadGit(); } catch (e) { toast(e.message, true); go.disabled = false; go.textContent = "올리기"; } };
   no.onclick = () => { gitPush = null; renderGit(); };
   row.append(go, no); box.appendChild(row); return box;
+}
+// ------------------------------------------------------------------ 동기화 · 브랜치 · 복원 지점 (밖에서 고쳐도 꼬이지 않게)
+const GS_STATE = {synced: ["원격과 같음", "ok"], behind: ["받을 커밋 있음", "warn"], ahead: ["올릴 커밋 있음", "warn"], diverged: ["서로 갈라짐", "warn"], no_remote: ["원격 없음", "warn"], no_upstream: ["원격 브랜치와 연결 안 됨", "warn"], detached: ["특정 커밋을 보는 중", "warn"], conflict: ["충돌 중", "bad"]};
+function gsWhen(ts){ return ts ? new Date(ts * 1000).toLocaleString("ko-KR", {month: "numeric", day: "numeric", hour: "2-digit", minute: "2-digit"}) : ""; }
+async function gsOpen(i){ if (gitSync && gitSync.path === i.path){ gitSync = null; renderGit(); return; } gitSync = {path: i.path, data: null, err: ""}; renderGit(); await gsLoad(); }
+async function gsLoad(){
+  if (!gitSync) return; const path = gitSync.path;
+  try { const d = await api("/api/git/sync?project=" + encodeURIComponent(path)); if (gitSync && gitSync.path === path){ gitSync.data = d; gitSync.err = ""; } }
+  catch (e) { if (gitSync && gitSync.path === path) gitSync.err = e.message; }
+  renderGit();
+}
+async function gsPost(path, body){ try { const r = await api(path, body); toast(r.message || "완료했습니다."); } catch (e) { toast(e.message, true); } await gsLoad(); loadGit(); }
+function gsCommitList(rows, max){
+  const ul = el("ul");
+  rows.slice(0, max || 8).forEach(c => { const li = el("li", "", c.hash + " " + c.subject + " "); li.appendChild(el("span", "src", "· " + c.source + " 추정 · " + c.author + " · " + gsWhen(c.time))); ul.appendChild(li); });
+  if (rows.length > (max || 8)) ul.appendChild(el("li", "", "… 외 " + (rows.length - (max || 8)) + "개"));
+  return ul;
+}
+function gitSyncBox(i){
+  const box = el("div", "gsync"), g = gitSync, d = g.data;
+  if (g.err){ box.appendChild(el("div", "gw bad", "⛔ " + g.err)); return box; }
+  if (!d){ box.textContent = "상태를 확인하는 중…"; return box; }
+  const sec = (title) => { const x = el("div", "gs-sec"); x.appendChild(el("h4", "", title)); box.appendChild(x); return x; };
+  // ① 동기화 상태
+  const st = d.status, [lab, cls] = GS_STATE[st.state] || [st.state, ""], s1 = sec("① 원격과 맞추기");
+  const top = el("div", "gs-row"); top.appendChild(gitChip(lab, cls));
+  if (st.upstream) top.appendChild(gitChip("원격 " + st.upstream + " · 올릴 " + (st.ahead || 0) + " · 받을 " + (st.behind || 0)));
+  if (st.dirty_files) top.appendChild(gitChip("커밋 안 한 파일 " + st.dirty_files, "warn"));
+  if (st.fetched_at) top.appendChild(el("span", "last", "원격 정보는 " + gitAgo(st.fetched_at) + " 기준"));
+  s1.appendChild(top); s1.appendChild(el("div", "hint", st.advice));
+  st.blockers.forEach(b => s1.appendChild(el("div", "gw bad", "⛔ " + b)));
+  if (d.incoming.length){ s1.appendChild(el("div", "", "원격에만 있는 커밋 " + d.incoming.length + "개 (작성 주체는 작성자·서명으로 한 추정입니다)")); s1.appendChild(gsCommitList(d.incoming, 8)); }
+  const r1 = el("div", "gs-row");
+  const f = el("button", "", "원격에서 최신 정보 받기"); f.disabled = !(st.upstream || st.state === "no_upstream");
+  f.title = "원격 정보만 새로 받습니다(내 파일·브랜치는 그대로)";
+  f.onclick = async () => { f.disabled = true; try { const r = await api("/api/git/fetch", {path: g.path}); toast(r.message); } catch (e) { toast(e.message, true); } await gsLoad(); loadGit(); };
+  r1.appendChild(f);
+  if (st.can_update){
+    const merge = st.update_mode === "merge", u = el("button", "good", merge ? "충돌 없이 합치기" : "받아서 최신으로 맞추기");
+    u.onclick = () => { if (!confirm((merge ? "내 커밋과 원격 커밋을 합칩니다(합침 커밋 1개가 생깁니다). 충돌이 없는 것은 확인했습니다.\n\n" : "원격의 새 커밋을 받아 이 폴더를 최신으로 맞춥니다. 내 커밋과 커밋하지 않은 파일은 그대로입니다.\n\n") + "시작하기 전에 복원 지점이 자동으로 만들어집니다. 계속할까요?")) return; u.disabled = true; gsPost("/api/git/update", {path: g.path, mode: st.update_mode, confirm: true}); };
+    r1.appendChild(u);
+  }
+  s1.appendChild(r1);
+  // ② 밖에서 일어난 변화
+  const ex = d.external, s2 = sec("② 밖에서 바뀐 것 (다른 AI·도구·사람)");
+  if (!ex.known) s2.appendChild(el("div", "hint", ex.message || "기준 상태를 기록하는 중입니다."));
+  else if (!ex.changed) s2.appendChild(el("div", "hint", "Solomon이 마지막으로 본 시각(" + gsWhen(ex.since) + ") 이후 밖에서 바뀐 것이 없습니다."));
+  else {
+    const parts = [];
+    if (ex.new_commits) parts.push("새 커밋 " + ex.new_commits + "개" + (ex.sources.length ? " (주체 추정: " + ex.sources.join(", ") + ")" : ""));
+    if (ex.history_rewritten) parts.push("이미 본 커밋이 다시 쓰여졌습니다(rebase·amend·reset 등)");
+    if (ex.branch_to) parts.push("브랜치가 " + ex.branch_from + " → " + ex.branch_to + " 로 바뀌었습니다");
+    if (ex.files_changed) parts.push("커밋하지 않은 파일 변경이 달라졌습니다(지금 " + ex.dirty_now + "개)");
+    s2.appendChild(el("div", "gw warn", "⚠ " + gsWhen(ex.since) + " 이후: " + parts.join(" · ")));
+    if (ex.commits.length) s2.appendChild(gsCommitList(ex.commits, 8));
+    const ok = el("button", "", "확인함 (지금 상태를 기준으로 기록)"); ok.onclick = () => gsPost("/api/git/seen", {path: g.path}); s2.appendChild(ok);
+  }
+  // ③ 브랜치
+  const b = d.branches, s3 = sec("③ 브랜치 (도구·실험마다 나눠서)");
+  s3.appendChild(el("div", "hint", "도구마다 브랜치를 나누면(예: claude/…, gpt/…, antigravity/…) 서로 덮어쓰지 않고, 필요한 것만 나중에 합칠 수 있습니다. 이동은 커밋하지 않은 수정이 없을 때만 되고, 이동 전 상태는 복원 지점으로 남습니다."));
+  const ul = el("ul");
+  b.local.forEach(x => {
+    const li = el("li", "", (x.current ? "● " : "○ ") + x.name + " "); li.appendChild(el("span", "src", "· " + x.head + " " + x.subject + " · " + x.author + " · " + gsWhen(x.time) + (x.upstream ? " · 원격 " + x.upstream + (x.ahead || x.behind ? " (올릴 " + x.ahead + "·받을 " + x.behind + ")" : "") : " · 원격 연결 없음") + (x.gone ? " · 원격에서 삭제됨" : "")));
+    if (!x.current){ const go = el("button", "", "이동"); go.style.marginLeft = "6px"; go.onclick = () => { if (confirm("브랜치 " + x.name + " 로 이동할까요? 이동 전 상태는 복원 지점으로 보관됩니다.")) gsPost("/api/git/branch-switch", {path: g.path, name: x.name, confirm: true}); }; li.appendChild(go); }
+    ul.appendChild(li);
+  });
+  b.remote_only.forEach(x => {
+    const li = el("li", "", "☁ " + x.name + " "); li.appendChild(el("span", "src", "· 원격에만 있음 · " + x.subject + " · " + x.author + " · " + gsWhen(x.time)));
+    const go = el("button", "", "가져와서 이동"); go.style.marginLeft = "6px"; go.onclick = () => { if (confirm("원격 브랜치 " + x.name + " 를 내 컴퓨터로 가져와 이동할까요?")) gsPost("/api/git/branch-switch", {path: g.path, name: x.name, confirm: true}); }; li.appendChild(go); ul.appendChild(li);
+  });
+  s3.appendChild(ul);
+  const bf = el("form"), bn = el("input"), bsw = el("input"), bl = el("label"), bb = el("button", "", "새 브랜치 만들기");
+  bn.type = "text"; bn.placeholder = "예: gpt/로그인-수정 (영문·숫자·/·-)"; bn.maxLength = 80; bn.setAttribute("aria-label", "새 브랜치 이름");
+  bsw.type = "checkbox"; bsw.checked = false; bl.append(bsw, document.createTextNode(" 만든 뒤 이동")); bb.type = "submit";
+  bf.onsubmit = (ev) => { ev.preventDefault(); gsPost("/api/git/branch-create", {path: g.path, name: bn.value, from: "", switch: bsw.checked}); };
+  bf.append(bn, bl, bb); s3.appendChild(bf);
+  // ④ 복원 지점
+  const s4 = sec("④ 복원 지점 (되돌리기)");
+  s4.appendChild(el("div", "hint", "복원 지점은 '지금 이 프로젝트 그대로'의 표시입니다(커밋하지 않은 작업도 따로 보관, 비밀 파일은 제외). 받기·합치기·브랜치 이동·되돌리기 전에는 자동으로 만들어집니다."));
+  const pf = el("form"), pl = el("input"), pb = el("button", "", "지금 상태를 복원 지점으로 저장");
+  pl.type = "text"; pl.placeholder = "이름 (예: GPT 작업 시키기 전)"; pl.maxLength = 80; pl.setAttribute("aria-label", "복원 지점 이름"); pb.type = "submit";
+  pf.onsubmit = (ev) => { ev.preventDefault(); gsPost("/api/git/restore-create", {path: g.path, label: pl.value}); };
+  pf.append(pl, pb); s4.appendChild(pf);
+  if (!d.points.length) s4.appendChild(el("div", "hint", "아직 복원 지점이 없습니다."));
+  const pul = el("ul");
+  d.points.forEach(pt => {
+    const li = el("li", "", (pt.auto ? "⟲ " : "★ ") + (pt.label || pt.id) + " "); li.appendChild(el("span", "src", "· " + gsWhen(pt.at) + " · " + (pt.branch || "?") + " " + pt.short + (pt.dirty_files ? " · 커밋 안 한 파일 " + pt.dirty_files + "개 보관" : "") + (pt.snap_skipped ? " · ⚠ 작업 보관본 없음: " + pt.snap_skipped : "")));
+    const mk = (text, mode, target, msg) => { const bt = el("button", "", text); bt.style.marginLeft = "6px"; bt.onclick = () => { if (confirm(msg)) gsPost("/api/git/restore-to", {path: g.path, point: pt.id, mode, target, confirm: true}); }; li.appendChild(bt); };
+    mk("새 브랜치로 보기", "branch", "commit", "그 시점의 새 브랜치를 만들어 이동합니다. 지금 브랜치는 그대로 남습니다. 계속할까요?");
+    if (pt.has_snapshot) mk("작업 보관본 보기", "branch", "working", "그때 커밋하지 않았던 작업까지 포함한 상태를 새 브랜치로 만들어 이동합니다. 계속할까요?");
+    mk("이 시점으로 되돌리기", "reset", "commit", "현재 브랜치를 이 시점(" + pt.short + ")으로 되돌립니다. 그 뒤에 만든 커밋은 브랜치에서 사라지지만, 지금 상태가 먼저 복원 지점('되돌리기 전')으로 보관되므로 다시 돌아올 수 있습니다. 계속할까요?");
+    pul.appendChild(li);
+  });
+  s4.appendChild(pul);
+  const close = el("button", "", "닫기"); close.onclick = () => { gitSync = null; renderGit(); }; box.appendChild(close);
+  return box;
 }
 function renderGit(){
   if (!gitData || !$("gitGrid")) return;
