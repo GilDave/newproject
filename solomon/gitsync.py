@@ -403,7 +403,7 @@ def branches(path, info: Optional[dict] = None) -> dict:
             remote.append({"name": short, "kind": "remote", "head": head, "time": int(ts) if ts.isdigit() else 0, "author": au, "subject": subj[:100]})
         else:
             a, b, gone = _track(track)
-            local.append({"name": short, "kind": "local", "current": cur.strip() == "*", "head": head, "upstream": up, "ahead": a, "behind": b, "gone": gone,
+            local.append({"name": short, "kind": "local", "auto": short.startswith("solomon/"), "current": cur.strip() == "*", "head": head, "upstream": up, "ahead": a, "behind": b, "gone": gone,
                           "time": int(ts) if ts.isdigit() else 0, "author": au, "subject": subj[:100]})
     have = {b["name"] for b in local}
     remote_only = [r for r in remote if r["name"].split("/", 1)[1] not in have]

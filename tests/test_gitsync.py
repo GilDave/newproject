@@ -180,6 +180,8 @@ def test_branches_list_create_switch_and_remote_only(tmp_path):
     fetch(work)
     b = gitsync.branches(work)
     assert b["current"] == "main" and [x["name"] for x in b["local"]] == ["main"] and [x["name"] for x in b["remote_only"]] == ["origin/gpt/login"]
+    gitsync.branch_create(work, "solomon/autofix-20261121-aaaa")
+    assert {x["name"]: x["auto"] for x in gitsync.branches(work)["local"]} == {"main": False, "solomon/autofix-20261121-aaaa": True}      # Solomon 자동 브랜치는 표시용으로 구분
     res = gitsync.branch_create(work, "claude/idea")
     assert res["branch"] == "claude/idea" and out(work, "symbolic-ref", "--short", "HEAD") == "main"
     with pytest.raises(gitsync.SyncError) as e:

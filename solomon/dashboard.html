@@ -2754,17 +2754,21 @@ function gitSyncBox(i){
   // ③ 브랜치
   const b = d.branches, s3 = sec("③ 브랜치 (도구·실험마다 나눠서)");
   s3.appendChild(el("div", "hint", "도구마다 브랜치를 나누면(예: claude/…, gpt/…, antigravity/…) 서로 덮어쓰지 않고, 필요한 것만 나중에 합칠 수 있습니다. 이동은 커밋하지 않은 수정이 없을 때만 되고, 이동 전 상태는 복원 지점으로 남습니다."));
-  const ul = el("ul");
+  const ul = el("ul"), autoUl = el("ul"), autos = b.local.filter(x => x.auto && !x.current);
   b.local.forEach(x => {
     const li = el("li", "", (x.current ? "● " : "○ ") + x.name + " "); li.appendChild(el("span", "src", "· " + x.head + " " + x.subject + " · " + x.author + " · " + gsWhen(x.time) + (x.upstream ? " · 원격 " + x.upstream + (x.ahead || x.behind ? " (올릴 " + x.ahead + "·받을 " + x.behind + ")" : "") : " · 원격 연결 없음") + (x.gone ? " · 원격에서 삭제됨" : "")));
     if (!x.current){ const go = el("button", "", "이동"); go.style.marginLeft = "6px"; go.onclick = () => { if (confirm("브랜치 " + x.name + " 로 이동할까요? 이동 전 상태는 복원 지점으로 보관됩니다.")) gsPost("/api/git/branch-switch", {path: g.path, name: x.name, confirm: true}); }; li.appendChild(go); }
-    ul.appendChild(li);
+    (x.auto && !x.current ? autoUl : ul).appendChild(li);
   });
   b.remote_only.forEach(x => {
     const li = el("li", "", "☁ " + x.name + " "); li.appendChild(el("span", "src", "· 원격에만 있음 · " + x.subject + " · " + x.author + " · " + gsWhen(x.time)));
     const go = el("button", "", "가져와서 이동"); go.style.marginLeft = "6px"; go.onclick = () => { if (confirm("원격 브랜치 " + x.name + " 를 내 컴퓨터로 가져와 이동할까요?")) gsPost("/api/git/branch-switch", {path: g.path, name: x.name, confirm: true}); }; li.appendChild(go); ul.appendChild(li);
   });
   s3.appendChild(ul);
+  if (autos.length){
+    const det = el("details"), sm = el("summary", "", "Solomon이 자동으로 만든 작업 브랜치 " + autos.length + "개 (개선·밤샘 수정의 결과물, 평소엔 볼 필요 없음)");
+    sm.style.cursor = "pointer"; det.appendChild(sm); det.appendChild(autoUl); s3.appendChild(det);
+  }
   const bf = el("form"), bn = el("input"), bsw = el("input"), bl = el("label"), bb = el("button", "", "새 브랜치 만들기");
   bn.type = "text"; bn.placeholder = "예: gpt/로그인-수정 (영문·숫자·/·-)"; bn.maxLength = 80; bn.setAttribute("aria-label", "새 브랜치 이름");
   bsw.type = "checkbox"; bsw.checked = false; bl.append(bsw, document.createTextNode(" 만든 뒤 이동")); bb.type = "submit";
